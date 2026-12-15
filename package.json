@@ -1,5 +1,5 @@
 {
-  "name": "dca-slots",
+  "name": "dca-box",
   "version": "0.1.0",
   "type": "module",
   "bin": {
@@ -26,5 +26,9 @@
     "node": ">=22.18"
   },
   "description": "Worktree slot CLI: list, inspect, create and remove numbered git worktrees from a short config",
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deviate-dv8/dca-box.git"
+  }
 }
