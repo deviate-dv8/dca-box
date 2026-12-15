@@ -1,0 +1,29 @@
+# Copy to dca.yaml, or let `dca init` draft one from your folders.
+root: .
+
+repos:
+  app:
+    anchor: repos/app/main        # worktree that tracks your base branch
+    base: origin/main
+  api:
+    anchor: repos/api/main
+    base: origin/main
+
+# Folder names are N-<slug>[-<a>[-<b>]], N = slot digit 1-9.
+suffix:
+  api:
+    - part: db
+      none: shared
+      zero: shared
+      slot: own
+      make-own: ./scripts/clone-db.sh {slug}
+    - part: redis
+      any: own
+  app:
+    - part: pair
+      none: main-api
+      slot: paired
+
+commands:
+  new: ./scripts/new-worktree.sh {slug} {side}
+  rm: ./scripts/rm-worktree.sh {slug}
