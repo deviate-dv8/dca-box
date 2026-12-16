@@ -1,43 +1,54 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseName, type Rule } from './rules.ts';
+import { test } from 'node:test';
+import { parseName } from './rules.ts';
+import type { Rule } from './schema.ts';
 
-const api: Rule[] = [
+const apiRules: Rule[] = [
   { part: 'db', none: 'shared', zero: 'shared', slot: 'own' },
   { part: 'redis', any: 'own' },
 ];
-const app: Rule[] = [{ part: 'pair', none: 'main-api', slot: 'paired' }];
+const appRules: Rule[] = [{ part: 'pair', none: 'main-api', slot: 'paired' }];
 
-test('plain api slot is shared', () => {
-  const p = parseName('2-qa-observability', api)!;
-  assert.equal(p.slot, 2);
-  assert.equal(p.slug, 'qa-observability');
-  assert.deepEqual(p.parts, { db: 'shared', redis: 'unset' });
+function parseActive(name: string, rules: Rule[]) {
+  const parsed = parseName(name, rules);
+  assert.ok(parsed && !parsed.backlogged, `${name} should parse as an active slot`);
+  return parsed;
+}
+
+test('a plain api slot shares db and has no redis rule match', () => {
+  const parsed = parseActive('2-qa-observability', apiRules);
+  assert.equal(parsed.slot, 2);
+  assert.equal(parsed.slug, 'qa-observability');
+  assert.deepEqual(parsed.parts, { db: 'shared', redis: 'unset' });
 });
 
-test('nested -D-R gives own db and own redis', () => {
-  const p = parseName('9-qa-runner-9-9', api)!;
-  assert.equal(p.slug, 'qa-runner');
-  assert.deepEqual(p.parts, { db: 'own', redis: 'own' });
+test('nested -D-R gives an own db and an own redis', () => {
+  const parsed = parseActive('9-qa-runner-9-9', apiRules);
+  assert.equal(parsed.slug, 'qa-runner');
+  assert.deepEqual(parsed.parts, { db: 'own', redis: 'own' });
 });
 
-test('redis 0 is still own (any redis digit means private)', () => {
-  assert.equal(parseName('1-foo-0-0', api)!.parts.redis, 'own');
+test('redis digit 0 is still a private redis', () => {
+  assert.equal(parseActive('1-foo-0-0', apiRules).parts.redis, 'own');
 });
 
-test('db digit that differs from slot warns', () => {
-  const p = parseName('2-foo-5', api)!;
-  assert.equal(p.parts.db, 'own');
-  assert.equal(p.warnings.length, 1);
+test('a db digit that differs from the slot warns but still means own', () => {
+  const parsed = parseActive('2-foo-5', apiRules);
+  assert.equal(parsed.parts.db, 'own');
+  assert.deepEqual(parsed.warnings, ['db digit 5 != slot 2']);
 });
 
 test('app pairing', () => {
-  assert.equal(parseName('1-commonforms-ai-fields-1', app)!.parts.pair, 'paired');
-  assert.equal(parseName('1-commonforms-ai-fields', app)!.parts.pair, 'main-api');
+  assert.equal(parseActive('1-commonforms-ai-fields-1', appRules).parts.pair, 'paired');
+  assert.equal(parseActive('1-commonforms-ai-fields', appRules).parts.pair, 'main-api');
 });
 
-test('backlogged and junk names', () => {
-  assert.equal(parseName('X-3-foo', api)!.backlogged, true);
-  assert.equal(parseName('README.md', api), null);
-  assert.equal(parseName('0-foo', api), null);
+test('backlogged names have no slot', () => {
+  const parsed = parseName('X-3-foo', apiRules);
+  assert.equal(parsed?.backlogged, true);
+});
+
+test('names that are not slots are rejected', () => {
+  assert.equal(parseName('README.md', apiRules), null);
+  assert.equal(parseName('0-foo', apiRules), null);
 });

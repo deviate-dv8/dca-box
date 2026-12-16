@@ -2,17 +2,22 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
-import type { Rule } from './rules.ts';
+import { z } from 'zod';
+import { UserError } from './errors.ts';
+import { configFileSchema, type Rule } from './schema.ts';
 
 export interface Repo {
+  /** "app", "api", ... - the key under `repos:` in dca.yaml. */
   side: string;
+  /** Worktree that tracks the base branch; new slots are created from it. */
   anchor: string;
+  /** Folder holding the slot worktrees. */
   slots: string;
   base: string;
   rules: Rule[];
 }
 
-export interface PortsFile {
+interface PortsFile {
   name: string;
   keys: string[];
 }
@@ -21,38 +26,60 @@ export interface Config {
   root: string;
   repos: Repo[];
   compose: string[];
-  portsFile?: PortsFile;
+  portsFile: PortsFile | undefined;
   commands: Record<string, string>;
 }
 
-const FILE = 'dca.yaml';
+const CONFIG_NAME = 'dca.yaml';
 
-function expand(p: string): string {
-  return p.startsWith('~/') ? join(homedir(), p.slice(2)) : p;
+function expandHome(path: string): string {
+  return path.startsWith('~/') ? join(homedir(), path.slice(2)) : path;
 }
 
-function findConfig(start: string): string {
-  for (let dir = resolve(start); ; dir = dirname(dir)) {
-    const f = join(dir, FILE);
-    if (existsSync(f)) return f;
-    if (dirname(dir) === dir) throw new Error(`no ${FILE} found above ${start} (or pass --config <file>)`);
+/** Walk up from `start` until a dca.yaml is found. */
+function findConfigFile(start: string): string {
+  let dir = resolve(start);
+  while (!existsSync(join(dir, CONFIG_NAME))) {
+    const parent = dirname(dir);
+    if (parent === dir) {
+      throw new UserError(`no ${CONFIG_NAME} found above ${start} (or pass --config <file>)`);
+    }
+    dir = parent;
   }
+  return join(dir, CONFIG_NAME);
 }
 
-export function loadConfig(explicit?: string, cwd = process.cwd()): Config {
-  const file = explicit ? resolve(explicit) : findConfig(cwd);
-  const raw = parse(readFileSync(file, 'utf8')) ?? {};
-  const root = resolve(dirname(file), expand(raw.root ?? '.'));
-  if (!raw.repos || typeof raw.repos !== 'object') throw new Error(`${file}: missing "repos"`);
+/** Turn the text of a dca.yaml into a validated Config. `configDir` anchors relative paths. */
+export function parseConfig(source: string, configDir: string): Config {
+  const result = configFileSchema.safeParse(parse(source));
+  if (!result.success) {
+    throw new UserError(`invalid ${CONFIG_NAME}:\n${z.prettifyError(result.error)}`);
+  }
+  const file = result.data;
+  const root = resolve(configDir, expandHome(file.root));
 
-  const repos: Repo[] = Object.entries<any>(raw.repos).map(([side, r]) => {
-    if (!r?.anchor || !r?.base) throw new Error(`${file}: repos.${side} needs "anchor" and "base"`);
-    const anchor = resolve(root, r.anchor);
-    const rules: Rule[] = raw.suffix?.[side] ?? [];
-    for (const rule of rules) if (!rule.part) throw new Error(`${file}: suffix.${side} rule missing "part"`);
-    return { side, anchor, slots: resolve(root, r.slots ?? join(dirname(anchor), 'feature')), base: r.base, rules };
+  const repos = Object.entries(file.repos).map(([side, repo]): Repo => {
+    const anchor = resolve(root, repo.anchor);
+    return {
+      side,
+      anchor,
+      slots: resolve(root, repo.slots ?? join(dirname(anchor), 'feature')),
+      base: repo.base,
+      rules: file.suffix[side] ?? [],
+    };
   });
-  const pf = raw['ports-file'];
-  if (pf && (!pf.name || !Array.isArray(pf.keys))) throw new Error(`${file}: ports-file needs "name" and "keys"`);
-  return { root, repos, compose: raw.compose ?? [], portsFile: pf, commands: raw.commands ?? {} };
+
+  return {
+    root,
+    repos,
+    compose: file.compose,
+    portsFile: file['ports-file'],
+    commands: file.commands,
+  };
+}
+
+export function loadConfig(explicitPath?: string): Config {
+  const file = explicitPath ? resolve(explicitPath) : findConfigFile(process.cwd());
+  if (!existsSync(file)) throw new UserError(`config file not found: ${file}`);
+  return parseConfig(readFileSync(file, 'utf8'), dirname(file));
 }

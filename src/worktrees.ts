@@ -1,60 +1,66 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config, Repo } from './config.ts';
-import { parseName, type Parsed } from './rules.ts';
+import { readGitState, type GitState } from './git.ts';
+import { parseName, type ParsedName } from './rules.ts';
 
-export interface Worktree extends Parsed {
-  side: string;
-  path: string;
-  branch: string;
-  dirty: number;
-  ahead: number;
-  behind: number;
-  last: string;
+export type Worktree = ParsedName & GitState & { side: string; path: string };
+
+export interface Scan {
+  worktrees: Worktree[];
+  /** Folders in a slots directory that are not slot names. */
+  skipped: string[];
 }
 
-function git(path: string, ...args: string[]): string {
-  try {
-    return execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch {
-    return '';
-  }
+interface Candidate {
+  repo: Repo;
+  parsed: ParsedName;
 }
 
-function inspect(repo: Repo, p: Parsed): Worktree {
-  const path = join(repo.slots, p.name);
-  const lines = git(path, 'status', '--porcelain', '-b').split('\n').filter(Boolean);
-  const head = lines.shift() ?? '';
-  const branch = /^## (?:No commits yet on )?([^.\s]+)/.exec(head)?.[1] ?? '?';
-  return {
-    ...p,
-    side: repo.side,
-    path,
-    branch,
-    dirty: lines.length,
-    ahead: Number(/ahead (\d+)/.exec(head)?.[1] ?? 0),
-    behind: Number(/behind (\d+)/.exec(head)?.[1] ?? 0),
-    last: git(path, 'log', '-1', '--format=%cr'),
-  };
+function folderNames(directory: string): string[] {
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
 }
 
-export function scan(cfg: Config): { trees: Worktree[]; skipped: string[] } {
-  const trees: Worktree[] = [];
+async function inspect({ repo, parsed }: Candidate): Promise<Worktree> {
+  const path = join(repo.slots, parsed.name);
+  const git = await readGitState(path);
+  return { ...parsed, ...git, side: repo.side, path };
+}
+
+/** Backlogged slots sort after the numbered ones. */
+function sortKey(worktree: Worktree): number {
+  return worktree.backlogged ? Number.MAX_SAFE_INTEGER : worktree.slot;
+}
+
+export async function scanWorktrees(config: Config): Promise<Scan> {
+  const candidates: Candidate[] = [];
   const skipped: string[] = [];
-  for (const repo of cfg.repos) {
-    if (!existsSync(repo.slots)) continue;
-    for (const e of readdirSync(repo.slots, { withFileTypes: true })) {
-      if (!e.isDirectory()) continue;
-      const p = parseName(e.name, repo.rules);
-      if (p) trees.push(inspect(repo, p));
-      else skipped.push(join(repo.slots, e.name));
+
+  for (const repo of config.repos) {
+    for (const name of folderNames(repo.slots)) {
+      const parsed = parseName(name, repo.rules);
+      if (parsed) candidates.push({ repo, parsed });
+      else skipped.push(join(repo.slots, name));
     }
   }
-  trees.sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99) || a.side.localeCompare(b.side));
-  return { trees, skipped };
+
+  const worktrees = await Promise.all(candidates.map(inspect));
+  worktrees.sort(
+    (first, second) => sortKey(first) - sortKey(second) || first.side.localeCompare(second.side),
+  );
+  return { worktrees, skipped };
 }
 
-export function find(trees: Worktree[], key: string): Worktree[] {
-  return trees.filter((t) => t.slug === key || t.name === key || String(t.slot) === key || t.slug.includes(key));
+/** Match by exact slug, folder name, slot number, or part of a slug. */
+export function findWorktrees(worktrees: Worktree[], key: string): Worktree[] {
+  return worktrees.filter(
+    (worktree) =>
+      worktree.slug === key ||
+      worktree.name === key ||
+      (!worktree.backlogged && String(worktree.slot) === key) ||
+      worktree.slug.includes(key),
+  );
 }

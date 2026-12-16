@@ -17,4 +17,15 @@ Folder names are `N-<slug>[-<a>[-<b>]]`, N = slot digit 1-9. What each suffix me
 (shared vs own database, pairing, ...) is declared under `suffix:` in `dca.yaml`;
 see `dca.example.yaml`. Requires Node 22.18+.
 
+## Development
+
+```bash
+npm run check   # typecheck + lint + format check + tests; CI runs the same
+npm run format  # apply Prettier
+```
+
+The lint rules (see `eslint.config.js`) are there to keep the code easy to read: small functions, no
+comma-operator tricks, no `any` or `!`, and exhaustive `switch` statements. A change that fails
+`npm run check` is not finished.
+
 MIT

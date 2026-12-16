@@ -3,7 +3,7 @@ root: .
 
 repos:
   app:
-    anchor: repos/app/main        # worktree that tracks your base branch
+    anchor: repos/app/main # worktree that tracks your base branch
     base: origin/main
   api:
     anchor: repos/api/main

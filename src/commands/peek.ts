@@ -1,19 +1,32 @@
-import { execFileSync } from 'node:child_process';
+import { simpleGit } from 'simple-git';
 import type { Config } from '../config.ts';
-import { find, scan } from '../worktrees.ts';
+import { UserError } from '../errors.ts';
+import { findWorktrees, scanWorktrees, type Worktree } from '../worktrees.ts';
 
-const run = (path: string, ...args: string[]) =>
-  execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trimEnd();
+async function showWorktree(worktree: Worktree, withLog: boolean): Promise<void> {
+  const git = simpleGit(worktree.path);
+  const [status, diff] = await Promise.all([git.status(), git.diffSummary(['HEAD'])]);
 
-export function peek(cfg: Config, key: string, log: boolean): number {
-  const hits = find(scan(cfg).trees, key);
-  if (!hits.length) return void console.error(`no slot matches "${key}"`), 1;
-  for (const t of hits) {
-    console.log(`== ${t.side} ${t.name}  (${t.branch})\n   ${t.path}`);
-    console.log(run(t.path, 'status', '-sb') || '(clean)');
-    const stat = run(t.path, 'diff', '--stat', 'HEAD');
-    if (stat) console.log(stat);
-    if (log) console.log(run(t.path, 'log', '--oneline', '-10'));
+  console.log(`== ${worktree.side} ${worktree.name}  (${worktree.branch})`);
+  console.log(`   ${worktree.path}`);
+  if (status.files.length === 0) console.log('   (clean)');
+  for (const file of status.files) {
+    console.log(`   ${file.index}${file.working_dir} ${file.path}`);
   }
-  return 0;
+  if (diff.files.length > 0) {
+    console.log(
+      `   ${String(diff.files.length)} files changed, +${String(diff.insertions)} -${String(diff.deletions)}`,
+    );
+  }
+  if (withLog) {
+    const log = await git.log({ maxCount: 10 });
+    for (const commit of log.all) console.log(`   ${commit.hash.slice(0, 7)} ${commit.message}`);
+  }
+}
+
+export async function peek(config: Config, key: string, withLog: boolean): Promise<void> {
+  const { worktrees } = await scanWorktrees(config);
+  const matches = findWorktrees(worktrees, key);
+  if (matches.length === 0) throw new UserError(`no slot matches "${key}"`);
+  for (const worktree of matches) await showWorktree(worktree, withLog);
 }
