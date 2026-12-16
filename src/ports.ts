@@ -25,7 +25,7 @@ function hostPort(entry: z.infer<typeof portEntry>): string | undefined {
   return entry.published === undefined ? undefined : String(entry.published);
 }
 
-/** Service names look like "api-feature3" or "pia-slot3-apps"; pull out the slot digit. */
+/** Service names look like "api-feature3" or "web-slot3-apps"; pull out the slot digit. */
 function slotOfService(service: string): number | undefined {
   const match = /-(?:feature|slot)([1-9])\b/.exec(service);
   return match?.[1] ? Number(match[1]) : undefined;

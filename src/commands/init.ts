@@ -22,7 +22,7 @@ interface FoundRepo {
   anchor: string;
   /** Other anchor-like folders next to it, worth a comment in the draft. */
   alternatives: string[];
-  /** "app" for a folder called zsign-app, and so on. */
+  /** "app" for a folder called my-app, and so on. */
   side: string;
   /** How many trailing digits existing slot names carry: 0, 1 or 2. */
   suffixDigits: 0 | 1 | 2;
